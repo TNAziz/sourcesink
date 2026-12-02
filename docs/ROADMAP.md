@@ -46,19 +46,20 @@ built to answer the third question.
 - A surrogate or learned component presented as if it were the model.
 - Proprietary file formats.
 
-## 2. Where SourceSink stands (October 2026)
+## 2. Where SourceSink stands (December 2026)
 
 | Area | In place |
 |---|---|
 | Modeling | Stocks, flows, converters, connectors, graphical functions, arrays (1–2-D, per-element equations), scenarios, conveyors, queues and ovens, more than 60 built-in functions |
 | Simulation | Euler, Runge–Kutta 2 and 4, adaptive RK45; seeded random streams; ensembles |
 | Files | XMILE as the native format; import of legacy `.stm`/`.itm` models |
-| Editor | Diagram editor with auto-layout and Tidy up, inspector with autocomplete, results graph and table, light and dark themes, desktop app for Linux, Windows and macOS, browser version |
+| Editor | Diagram editor with auto-layout, Tidy up and grid snapping; inspector with autocomplete; sectors that fold into an overview; constants hidden into a parameter table; results graph, panels, phase plot and table, full screen, with PNG, SVG and CSV export; a Help menu that opens the manual at each tutorial; light and dark themes; desktop app for Linux, Windows and macOS; browser version |
 | Checking | Unit and dimension checking, structural validation, plain-language description with feedback loops and a coverage check |
-| Analysis | Calibration (Nelder–Mead, differential evolution, standard errors, identifiability warnings), Morris and Sobol sensitivity, Monte Carlo uncertainty bands |
+| Analysis | Calibration (Nelder–Mead, differential evolution, standard errors, identifiability warnings), Morris and Sobol sensitivity, Monte Carlo uncertainty bands, one- and two-parameter sweeps with plain-language summaries; long runs continue in the background |
 | Assistant | Conversational model building through validated patches, answers grounded in local simulation runs, unit-aware repair, streaming replies, round-trip evaluation harness |
 | Automation | `sourcesink` command line, MCP server for AI agents, patch format with a validation gauntlet |
-| Content | 33 cited and tested example models in six areas; a user manual with seven tutorials; a guide for AI agents |
+| Content | 33 cited and tested example models in six areas; a user manual with seven tutorials; build-it-yourself water-model exercises (tracer, treatment wetland, activated sludge, dead zones, bioretention); a guide for AI agents |
+| Releases | Installers for Windows, macOS (Apple Silicon and Intel) and Linux on the GitHub Releases page, not yet code-signed |
 | Quality | More than 1,000 tests, including analytic checks for every example and an evaluation corpus with deliberately broken models |
 
 ## 3. Work ahead
@@ -72,6 +73,7 @@ Detailed plan: [`plans/design-and-policy-features.md`](plans/design-and-policy-f
 
 | Item | Status | What it adds |
 |---|---|---|
+| Parameter sweeps (one and two parameters) | Done | Response curves and heat maps with thresholds, optima and the dominant parameter called out |
 | Scenarios and overrides on every analysis command | Planned | Compare policies under uncertainty in one step |
 | Scalar outcomes, windowed statistics, CVaR, histograms | Planned | "How often does this policy miss its target, and by how much in the worst cases?" |
 | Independent random streams per Monte Carlo run | Planned | Stochastic disruption studies |
@@ -174,22 +176,18 @@ structure and long crossing links.
 
 ## 4. Suggested order
 
-1. **Readability quick fixes** (Track H: inferred connectors, grid fallback,
-   constants toggle, validator warning). Small, and without them large models
-   cannot be read at all.
-2. **Track A, phase 1** (scenarios on every command, scalar outcomes, random
+1. **Track A, phase 1** (scenarios on every command, scalar outcomes, random
    streams, unit syntax). A few days; removes the main frictions in policy
    studies.
-3. **Loop dominance and story mode** (Track B). The clearest step toward a
+2. **Loop dominance and story mode** (Track B). The clearest step toward a
    model that explains itself, and the foundation for the tutor.
-4. **Optimization and trade-offs** (Track A, phase 2). The core of design studies.
-5. **Bayesian calibration and residual diagnostics** (Track C).
-6. **The teaching layer** (Track D), starting with predict-then-run and the
-   grounded tutor, which build directly on items 3 and 5.
-7. **Sectors, focus mode and array suggestions** (Track H), before models
-   grow larger with networks.
-8. **Networks, allocation and co-flows** (Track A, phase 3).
-9. **Research frontier** (Track G) as a research program alongside the above.
+3. **Optimization and trade-offs** (Track A, phase 2). The core of design studies.
+4. **Bayesian calibration and residual diagnostics** (Track C).
+5. **The teaching layer** (Track D), starting with predict-then-run and the
+   grounded tutor, which build directly on items 2 and 4.
+6. **Focus mode** (Track H), before models grow larger with networks.
+7. **Networks, allocation and co-flows** (Track A, phase 3).
+8. **Research frontier** (Track G) as a research program alongside the above.
 
 The order follows one rule: make results trustworthy and explainable before
 making them automatic.
