@@ -1,6 +1,6 @@
 {
   "name": "@sourcesink/cli",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "private": true,
   "description": "SourceSink — headless runner: load a model, simulate, emit results.",
@@ -17,7 +17,7 @@
     "@sourcesink/explain": "*",
     "@sourcesink/legacy": "*",
     "@sourcesink/model": "*",
-    "@sourcesink/units": "0.1.0",
+    "@sourcesink/units": "0.1.1",
     "@sourcesink/xmile": "*"
   },
   "devDependencies": {

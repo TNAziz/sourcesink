@@ -281,7 +281,7 @@ export function writeXmile(model: Model): string {
   out.push(indent(1, "<header>"));
   out.push(indent(2, leaf("name", {}, model.name)));
   out.push(indent(2, leaf("vendor", {}, "SourceSink")));
-  out.push(indent(2, leaf("product", { version: "0.1.0" }, "SourceSink")));
+  out.push(indent(2, leaf("product", { version: "0.1.1" }, "SourceSink")));
   out.push(...metadataLines(model.metadata));
   out.push(indent(1, "</header>"));
 

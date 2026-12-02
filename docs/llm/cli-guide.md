@@ -504,7 +504,7 @@ subset; the writer emits standard XMILE plus the `ss:` extension namespace
   <header>
     <name>Logistic Growth</name>
     <vendor>SourceSink</vendor>
-    <product version="0.1.0">SourceSink</product>
+    <product version="0.1.1">SourceSink</product>
   </header>
   <sim_specs method="Euler" time_units="Year">
     <start>0</start>

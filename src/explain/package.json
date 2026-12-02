@@ -1,6 +1,6 @@
 {
   "name": "@sourcesink/explain",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -8,10 +8,10 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@sourcesink/engine": "0.1.0",
-    "@sourcesink/model": "0.1.0"
+    "@sourcesink/engine": "0.1.1",
+    "@sourcesink/model": "0.1.1"
   },
   "devDependencies": {
-    "@sourcesink/xmile": "0.1.0"
+    "@sourcesink/xmile": "0.1.1"
   }
 }

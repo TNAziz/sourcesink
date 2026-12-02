@@ -58,7 +58,7 @@ function guard(fn: () => ToolResult<unknown>): ReturnType<typeof toResult> {
 }
 
 export function createServer(tools: ModelTools = createTools()): McpServer {
-  const server = new McpServer({ name: "sourcesink", version: "0.1.0" });
+  const server = new McpServer({ name: "sourcesink", version: "0.1.1" });
 
   server.registerTool(
     "model.create",

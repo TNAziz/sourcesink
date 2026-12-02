@@ -1,6 +1,6 @@
 {
   "name": "@sourcesink/desktop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "SourceSink \u2014 desktop application shell (Electron).",
   "author": "SourceSink contributors",
@@ -17,7 +17,7 @@
     }
   },
   "dependencies": {
-    "@sourcesink/assistant": "0.1.0"
+    "@sourcesink/assistant": "0.1.1"
   },
   "scripts": {
     "build": "node build.mjs",
