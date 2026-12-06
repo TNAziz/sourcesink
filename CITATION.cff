@@ -1,0 +1,14 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "SourceSink"
+abstract: "Open-source system dynamics modeling tool, developed with AI assistance."
+authors:
+  - family-names: "Aziz"
+    given-names: "Tarek N."
+    affiliation: "North Carolina State University"
+    orcid: "https://orcid.org/0000-0001-7294-8579"
+repository-code: "https://github.com/TNAziz/sourcesink"
+license: MIT
+version: "0.2.0"
+date-released: "2026-12-06"
