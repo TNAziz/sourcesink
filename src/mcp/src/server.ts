@@ -13,6 +13,8 @@ import { fileURLToPath } from "node:url";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
+import { PRODUCT_VERSION } from "@sourcesink/xmile";
+
 import {
   calibrateShape,
   createShape,
@@ -58,7 +60,7 @@ function guard(fn: () => ToolResult<unknown>): ReturnType<typeof toResult> {
 }
 
 export function createServer(tools: ModelTools = createTools()): McpServer {
-  const server = new McpServer({ name: "sourcesink", version: "0.1.1" });
+  const server = new McpServer({ name: "sourcesink", version: PRODUCT_VERSION });
 
   server.registerTool(
     "model.create",

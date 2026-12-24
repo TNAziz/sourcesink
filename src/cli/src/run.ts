@@ -46,7 +46,7 @@ import { canonicalName, simulate, type SimulateOptions } from "@sourcesink/engin
 import { importStm } from "@sourcesink/legacy";
 import { validate, type Model } from "@sourcesink/model";
 import { checkUnits } from "@sourcesink/units";
-import { readXmile, writeXmile } from "@sourcesink/xmile";
+import { readXmileDocument, writeXmile } from "@sourcesink/xmile";
 
 import {
   ArgError,
@@ -89,7 +89,11 @@ const isLegacy = (file: string) => /\.(stm|itm)$/i.test(file);
 
 /** Load any supported model file; legacy import notes go to stderr. */
 function loadModel(file: string): Model {
-  if (!isLegacy(file)) return readXmile(readFileSync(file, "utf8"));
+  if (!isLegacy(file)) {
+    const { model, notes } = readXmileDocument(readFileSync(file, "utf8"));
+    for (const n of notes) console.error(`import: ${n}`);
+    return model;
+  }
   const { model, warnings } = importStm(new Uint8Array(readFileSync(file)), basename(file, extname(file)));
   for (const w of warnings) console.error(`import: ${w}`);
   return model;

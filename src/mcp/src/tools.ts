@@ -44,7 +44,7 @@ import {
   type Finding,
   type ModelPatch,
 } from "@sourcesink/patch";
-import { readXmile, writeXmile } from "@sourcesink/xmile";
+import { readXmile, readXmileDocument, writeXmile } from "@sourcesink/xmile";
 import type { z } from "zod";
 
 import {
@@ -261,7 +261,9 @@ export class ModelTools {
     let warnings: string[] = [];
     try {
       if (ext === ".xmile") {
-        model = readXmile(readFileSync(path, "utf8"));
+        const opened = readXmileDocument(readFileSync(path, "utf8"));
+        model = opened.model;
+        warnings = opened.notes;
       } else if (ext === ".stm" || ext === ".itm") {
         const bytes = new Uint8Array(readFileSync(path));
         const imported = importStm(bytes, basename(path, extname(path)));

@@ -10,7 +10,7 @@
 
 import type { Model } from "@sourcesink/model";
 import { importStm } from "@sourcesink/legacy";
-import { readXmile, writeXmile } from "@sourcesink/xmile";
+import { readXmileDocument, writeXmile, type XmileDocument } from "@sourcesink/xmile";
 import { useEditor } from "../state/store";
 import { desktop } from "../desktop/desktop";
 import { ensureXmileExtension, prettifyExampleName, suggestFileName } from "./names";
@@ -57,30 +57,43 @@ let currentHandle: FileSystemFileHandle | null = null;
 let currentPath: string | null = null;
 
 /** A model parsed from an opened file, with a sensible fallback title. */
-export function parseModelText(xml: string, fileName: string): Model {
-  const model = readXmile(xml);
+export function parseModelText(xml: string, fileName: string): XmileDocument {
+  const opened = readXmileDocument(xml);
+  const { model } = opened;
   if (!model.name || model.name === "Untitled") {
     model.name = prettifyExampleName(fileName.replace(/\.[^.]+$/, ""));
   }
-  return model;
+  return opened;
 }
 
 /** Import a legacy model, telling the user what could not be carried over. */
 function importLegacy(bytes: Uint8Array, fileName: string): Model {
   const { model, warnings } = importStm(bytes, prettifyExampleName(fileName.replace(/\.[^.]+$/, "")));
-  const notes = warnings.length ? ` ${warnings.length} note(s): ${warnings.slice(0, 2).join("; ")}${warnings.length > 2 ? "; …" : ""}` : "";
-  for (const w of warnings) console.info(`SourceSink import: ${w}`);
-  toast("info", `Imported ${fileName}. Save to keep it as XMILE.${notes}`);
+  toast("info", `Imported ${fileName}. Save to keep it as XMILE.${noteText(warnings)}`);
   return model;
 }
 
-/** Turn opened file contents into a document. Legacy imports keep no file
- * path or handle, so the first save asks where to write the new .xmile file. */
+/** The first few import notes for a toast; all of them go to the console. */
+function noteText(notes: string[]): string {
+  for (const n of notes) console.info(`SourceSink import: ${n}`);
+  if (notes.length === 0) return "";
+  return ` ${notes.length} note(s): ${notes.slice(0, 2).join("; ")}${notes.length > 2 ? "; …" : ""}`;
+}
+
+/** Turn opened file contents into a document. Legacy imports and files written
+ * by other tools keep no file path or handle, so the first save asks where to
+ * write and never silently replaces the original. */
 function loadOpened(name: string, content: string | Uint8Array, path: string | null, handle: FileSystemFileHandle | null): void {
   const legacy = isLegacyFile(name) && typeof content !== "string";
-  const model = legacy ? importLegacy(content, name) : parseModelText(String(content), name);
-  currentHandle = legacy ? null : handle;
-  currentPath = legacy ? null : path;
+  const opened = legacy
+    ? { model: importLegacy(content, name), foreign: true, notes: [] }
+    : parseModelText(String(content), name);
+  const { model, foreign } = opened;
+  if (!legacy && foreign) {
+    toast("info", `${name} was not saved by SourceSink, so the first save will ask where to put it.${noteText(opened.notes)}`);
+  }
+  currentHandle = foreign ? null : handle;
+  currentPath = foreign ? null : path;
   useEditor.getState().loadModel(model, legacy ? name.replace(/\.[^.]+$/, ".xmile") : name);
 }
 

@@ -19,7 +19,26 @@ import type {
 /** SourceSink's XMILE extension namespace; other tools ignore these elements. */
 const SS_NS = "https://sourcesink.dev/xmile/1";
 
+/** The version written into files (kept equal to package.json by a test). */
+export const PRODUCT_VERSION = "0.2.1";
+
+export interface XmileDocument {
+  model: Model;
+  /** Written by another tool (or by hand). Saving over the original would
+   * lose whatever SourceSink does not store, so the app asks where to save. */
+  foreign: boolean;
+  /** Parts of the file that were converted or could not be carried over. */
+  notes: string[];
+}
+
 export function readXmile(xml: string): Model {
+  return readXmileDocument(xml).model;
+}
+
+/** Read a model along with where it came from and what changed on the way in.
+ * Throws when the file is not XMILE, or needs a feature that would leave the
+ * model incomplete (modules), rather than opening part of it. */
+export function readXmileDocument(xml: string): XmileDocument {
   const valid = XMLValidator.validate(xml);
   if (valid !== true) {
     const msg = valid.err ? `${valid.err.msg} (line ${valid.err.line}:${valid.err.col})` : "invalid XMILE document";
@@ -35,14 +54,26 @@ export function readXmile(xml: string): Model {
   });
 
   const parsed: any = parser.parse(xml);
-  const root: any = parsed?.xmile ?? {};
+  if (!("xmile" in parsed)) {
+    const tag = Object.keys(parsed).find((k) => !k.startsWith("?")) ?? "nothing";
+    throw new Error(`This is not an XMILE model (the file holds <${tag}>, not <xmile>)`);
+  }
+  const root: any = parsed.xmile || {};
+  if (Array.isArray(root.model) || root.model?.variables?.module !== undefined) {
+    throw new Error("This model is split into modules, which SourceSink cannot read yet. Combine it into one model and export it again");
+  }
+  const notes: string[] = [];
   const header: any = root.header ?? {};
   const ss: any = root.sim_specs ?? {};
+  const maker = `${text(header.vendor)} ${text(header.product)}`;
+  const foreign = !/sourcesink|opensd/i.test(maker);
 
+  // <dt reciprocal="true">4</dt> means a step of 1/4.
+  const dtValue = num(ss.dt, 0.25);
   const run: RunSpec = {
     start: num(ss.start, 0),
     stop: num(ss.stop, 12),
-    dt: num(ss.dt, 0.25),
+    dt: bool(ss.dt?.["@_reciprocal"]) && dtValue > 0 ? 1 / dtValue : dtValue,
     saveEvery: num(ss.saveper ?? ss.saveEvery, 1),
     integration: methodToIntegration(ss["@_method"]),
     timeUnits: optional(text(ss["@_time_units"])),
@@ -67,11 +98,76 @@ export function readXmile(xml: string): Model {
   const graphFunctions: GraphFunction[] = [];
   const arrayed: Record<string, ArraySpec> = {};
 
+  const known = new Set(["stock", "flow", "aux", "gf", "group"]);
+  for (const tag of Object.keys(vars)) {
+    if (!known.has(tag) && !/^[@#]/.test(tag)) notes.push(`<${tag}> elements were not read`);
+  }
+  if (root.macro !== undefined) notes.push("macros were not read");
+
+  // Non-negativity: the standard child <non_negative/>, the attribute older
+  // SourceSink files use, or a model-wide default in <behavior>.
+  const flag = (n: any): boolean | undefined =>
+    n?.non_negative === undefined ? undefined : (bool(n.non_negative) ?? true);
+  const nonNegativeDefault = (kind: "stock" | "flow"): boolean | undefined => {
+    for (const b of [root.model?.behavior, root.behavior]) {
+      const v = flag(b?.[kind]) ?? flag(b);
+      if (v !== undefined) return v;
+    }
+    return undefined;
+  };
+  const nonNegative = (node: any, kind: "stock" | "flow"): boolean | undefined =>
+    flag(node) ?? bool(node?.["@_non_negative"]) ?? nonNegativeDefault(kind);
+
+  const takenNames = new Set<string>();
+  for (const tag of ["stock", "flow", "aux", "gf"]) {
+    for (const n of arr(vars[tag])) takenNames.add(viewKey(splitName(n?.["@_name"]).name));
+  }
+  /** Turn a graphical function written inside a variable into a lookup of its
+   * own, and return the equation that applies it: `lookup(equation)`. */
+  const applyGraph = (gf: any, owner: string, equation: string): string => {
+    const base = `${owner} graph`;
+    let name = base;
+    for (let i = 2; takenNames.has(viewKey(name)); i += 1) name = `${base} ${i}`;
+    takenNames.add(viewKey(name));
+    graphFunctions.push(graphFunction(gf, name));
+    notes.push(`the graph inside '${owner}' is now the lookup '${name}'`);
+    const ref = /^[A-Za-z_][A-Za-z0-9_ ]*$/.test(name) ? name.replace(/ /g, "_") : `"${name}"`;
+    return `${ref}(${equation})`;
+  };
+  const graphFunction = (node: any, name: string): GraphFunction => {
+    const ys = numList(node?.ypts);
+    let xs = numList(node?.xpts);
+    if (xs.length === 0 && ys.length > 0) {
+      // Evenly spaced points across <xscale min max>.
+      const lo = parseFloat(text(node?.xscale?.["@_min"]));
+      const hi = parseFloat(text(node?.xscale?.["@_max"]));
+      if (!Number.isFinite(lo) || !Number.isFinite(hi)) throw new Error(`the graph '${name}' has neither x points nor an x scale`);
+      xs = ys.map((_, i) => (ys.length === 1 ? lo : lo + (i * (hi - lo)) / (ys.length - 1)));
+    }
+    if (xs.length !== ys.length) throw new Error(`the graph '${name}' has ${xs.length} x points but ${ys.length} y points`);
+    const type = text(node?.["@_type"]).toLowerCase();
+    return {
+      kind: "graphFunction",
+      id: name,
+      name,
+      documentation: optional(text(node?.doc)),
+      units: optional(text(node?.units)),
+      points: xs.map((x, i) => ({ x, y: ys[i] })),
+      interpolation: interp(node?.["@_interpolation"] ?? type),
+      extrapolation: node?.["@_extrapolation"] === undefined && type === "extrapolate" ? "extend" : extrap(node?.["@_extrapolation"]),
+      ...elementSs(node),
+    };
+  };
+  const equationOf = (node: any, name: string): string => {
+    const eqn = text(node?.eqn);
+    return node?.gf !== undefined && eqn.trim() !== "" ? applyGraph(node.gf, name, eqn) : eqn;
+  };
+
   const elementEquations = (n: any): Record<string, string> => {
     const out: Record<string, string> = {};
     for (const e of arr(n?.element)) {
       const labels = csv(e?.["@_subscript"]).join(",");
-      if (labels) out[labels] = text(e?.eqn);
+      if (labels) out[labels] = equationOf(e, `${splitName(n?.["@_name"]).name} ${labels.replace(/,/g, " ")}`);
     }
     return out;
   };
@@ -97,8 +193,7 @@ export function readXmile(xml: string): Model {
 
   const flowNameOf = (v: any): string => {
     const name = v?.["@_name"];
-    if (typeof name === "string" && name !== "") return name.trim();
-    return text(v).trim();
+    return cleanName(typeof name === "string" && name !== "" ? name : text(v));
   };
 
   // Stock inflow/outflow links appear in XMILE in a few equivalent shapes:
@@ -138,7 +233,7 @@ export function readXmile(xml: string): Model {
       documentation: optional(text(node?.doc)),
       units: optional(text(node?.units)),
       equation: elementsOnly ? "" : text(node?.eqn),
-      nonNegative: bool(node?.["@_non_negative"]),
+      nonNegative: nonNegative(node, "stock"),
       inflows: inflowNames(node),
       outflows: outflowNames(node),
       ...(node?.conveyor !== undefined ? { conveyor: { transitTime: text(node.conveyor?.len) || "1" } } : {}),
@@ -152,15 +247,16 @@ export function readXmile(xml: string): Model {
 
   for (const node of arr(vars.flow)) {
     const { name, elementsOnly } = register(node);
+    const equation = elementsOnly ? "" : equationOf(node, name);
     flows.push({
       kind: "flow",
       id: name,
       name,
       documentation: optional(text(node?.doc)),
       units: optional(text(node?.units)),
-      equation: elementsOnly ? "" : text(node?.eqn),
+      equation,
       biflow: bool(node?.["@_biflow"]),
-      nonNegative: bool(node?.["@_non_negative"]),
+      nonNegative: nonNegative(node, "flow"),
       ...(node?.leak !== undefined ? { leak: true } : {}),
       ...elementSs(node),
     });
@@ -168,32 +264,41 @@ export function readXmile(xml: string): Model {
 
   for (const node of arr(vars.aux)) {
     const { name, elementsOnly } = register(node);
+    if (node?.gf !== undefined && !elementsOnly && text(node?.eqn).trim() === "") {
+      // A graph with no input is a lookup other equations call.
+      graphFunctions.push({ ...graphFunction(node.gf, name), documentation: optional(text(node?.doc)), units: optional(text(node?.units)) });
+      continue;
+    }
+    const equation = elementsOnly ? "" : equationOf(node, name);
     converters.push({
       kind: "converter",
       id: name,
       name,
       documentation: optional(text(node?.doc)),
       units: optional(text(node?.units)),
-      equation: elementsOnly ? "" : text(node?.eqn),
+      equation,
       ...elementSs(node),
     });
   }
 
   for (const node of arr(vars.gf)) {
     const { name } = register(node);
-    const xs = numList(node?.xpts);
-    const ys = numList(node?.ypts);
-    graphFunctions.push({
-      kind: "graphFunction",
-      id: name,
-      name,
-      documentation: optional(text(node?.doc)),
-      units: optional(text(node?.units)),
-      points: xs.map((x, i) => ({ x, y: ys[i] ?? 0 })),
-      interpolation: interp(node?.["@_interpolation"]),
-      extrapolation: extrap(node?.["@_extrapolation"]),
-      ...elementSs(node),
-    });
+    graphFunctions.push(graphFunction(node, name));
+  }
+
+  for (const s of vars.stock === undefined ? [] : arr(vars.stock)) {
+    const ignored = Object.keys(s?.conveyor ?? {}).filter((k) => k !== "len" && !/^[@#]/.test(k));
+    if (typeof s?.conveyor === "object" && ignored.length > 0) {
+      notes.push(`conveyor '${splitName(s["@_name"]).name}': ${ignored.join(", ")} not read`);
+    }
+  }
+
+  // Wiring may spell a flow's name differently (case, underscores) from the
+  // flow itself; everything downstream matches ids exactly.
+  const flowByKey = new Map(flows.map((f) => [viewKey(f.name), f.id]));
+  for (const s of stocks) {
+    s.inflows = s.inflows?.map((f) => flowByKey.get(viewKey(f)) ?? f);
+    s.outflows = s.outflows?.map((f) => flowByKey.get(viewKey(f)) ?? f);
   }
 
   // Diagram: <views><view> holds element positions and the connectors
@@ -250,7 +355,7 @@ export function readXmile(xml: string): Model {
     });
   }
 
-  return {
+  const model: Model = {
     name: text(header.name) || "Untitled",
     stocks,
     flows,
@@ -265,6 +370,13 @@ export function readXmile(xml: string): Model {
     ...(scenarios ? { scenarios } : {}),
     ...(sectors.length > 0 ? { sectors } : {}),
   };
+  return { model, foreign, notes };
+}
+
+/** A name as written in a file: other tools break long names with a literal
+ * `\n`, which counts as a space. */
+function cleanName(raw: string): string {
+  return raw.replace(/\\n|[\r\n\u00a0]+/g, " ").trim();
 }
 
 /** Name key for matching view references: case-insensitive, `_` ≡ space. */
@@ -281,7 +393,7 @@ export function writeXmile(model: Model): string {
   out.push(indent(1, "<header>"));
   out.push(indent(2, leaf("name", {}, model.name)));
   out.push(indent(2, leaf("vendor", {}, "SourceSink")));
-  out.push(indent(2, leaf("product", { version: "0.1.1" }, "SourceSink")));
+  out.push(indent(2, leaf("product", { version: PRODUCT_VERSION }, "SourceSink")));
   out.push(...metadataLines(model.metadata));
   out.push(indent(1, "</header>"));
 
@@ -393,6 +505,8 @@ function elementLines(v: Writable, links: Link[], model: Model): string[] {
     );
   }
   if (v.kind === "flow" && v.leak) out.push(indent(4, "<leak/>"));
+  // The standard form, which other tools read (the attribute is ours).
+  if (v.kind !== "converter" && v.nonNegative) out.push(indent(4, "<non_negative/>"));
   if (v.documentation) out.push(indent(4, leaf("doc", {}, v.documentation)));
   if (v.units) out.push(indent(4, leaf("units", {}, v.units)));
   out.push(...ssElementLines(4, v));
@@ -451,6 +565,8 @@ function gfLines(g: GraphFunction, model: Model): string[] {
   const attrs: Record<string, string> = { name: g.name };
   attrs.interpolation = g.interpolation;
   attrs.extrapolation = g.extrapolation;
+  // The standard's own attribute, for other tools.
+  attrs.type = g.interpolation !== "linear" ? "discrete" : g.extrapolation === "extend" ? "extrapolate" : "continuous";
   out.push(indent(3, open("gf", attrs)));
   out.push(...dimensionLines(4, model.arrayed[g.name]));
   out.push(indent(4, leaf("xpts", {}, g.points.map((p) => p.x).join(","))));
@@ -715,7 +831,7 @@ function bool(v: unknown): boolean | undefined {
 }
 
 function splitName(raw: unknown): { name: string; dims?: string[] } {
-  const s = text(raw).trim();
+  const s = cleanName(text(raw));
   const m = /^([^\[\]]+)\[([^\[\]]+)\]$/.exec(s);
   if (m) {
     return {
@@ -736,8 +852,9 @@ function csv(v: unknown): string[] {
     .filter((s) => s !== "");
 }
 
-function numList(v: unknown): number[] {
-  return text(v)
+function numList(v: any): number[] {
+  const sep = text(v?.["@_sep"]);
+  return (sep ? text(v).split(sep).join(",") : text(v))
     .split(/[\s,]+/)
     .filter((s) => s !== "")
     .map((s) => parseFloat(s))
@@ -745,7 +862,8 @@ function numList(v: unknown): number[] {
 }
 
 function methodToIntegration(m: unknown): RunSpec["integration"] {
-  switch (text(m).toUpperCase()) {
+  // The standard allows a list of methods, best first.
+  switch (text(m).split(",")[0].trim().toUpperCase()) {
     case "RK4":
       return "rk4";
     case "RK45":
