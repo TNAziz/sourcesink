@@ -10,7 +10,7 @@
  * Identifiers may contain letters, digits, underscores and single spaces (SD
  * model names such as "savings account"). The tokenizer joins neighbouring
  * words separated by a single space into one identifier, stopping only before
- * a reserved word, so that `IF population growth THEN ...` still splits
+ * a reserved word (a later word may start with a digit: "Tank 1"), so that `IF population growth THEN ...` still splits
  * correctly at THEN.
  */
 
@@ -127,7 +127,7 @@ function tokenize(src: string): Token[] {
           j < n &&
           src[j] === " " &&
           j + 1 < n &&
-          IDENT_START.test(src[j + 1])
+          IDENT_CHAR.test(src[j + 1])
         ) {
           let k = j + 1;
           while (k < n && IDENT_CHAR.test(src[k])) k += 1;
@@ -511,6 +511,36 @@ export function evaluate(node: Expr, ctx: EvalContext): number {
  * `evaluate` repeatedly. */
 export function evaluateExpression(source: string, ctx: EvalContext): number {
   return evaluate(parse(source), ctx);
+}
+
+/** Replace every reference to the name `from` with the text `token`. Works on
+ * whole names as the parser reads them (any case, spaces or underscores,
+ * quoted or bare), leaving array subscripts and other calls alone. `isBuiltin`
+ * says which `name(...)` calls are built-in functions rather than elements.
+ * Throws `ParseError` when the text cannot be split into tokens. */
+export function replaceName(
+  source: string,
+  from: string,
+  token: string,
+  isBuiltin: (name: string) => boolean = () => false,
+): string {
+  const key = (s: string) => s.trim().toLowerCase().replace(/[\s_]+/g, "_");
+  const wanted = key(from);
+  const tokens = tokenize(source);
+  let out = "";
+  let end = 0;
+  let depth = 0;
+  tokens.forEach((t, i) => {
+    if (t.type === "op" && t.value === "[") depth += 1;
+    if (t.type === "op" && t.value === "]") depth -= 1;
+    if (t.type !== "word" || depth > 0 || key(t.value) !== wanted) return;
+    if (!t.quoted && RESERVED.has(t.value.toUpperCase())) return;
+    const next = tokens[i + 1];
+    if (!t.quoted && next.type === "op" && next.value === "(" && isBuiltin(t.value)) return;
+    out += source.slice(end, t.pos) + token;
+    end = t.pos + t.value.length + (t.quoted ? 2 : 0);
+  });
+  return out + source.slice(end);
 }
 
 /** A name reference discovered in an expression. */

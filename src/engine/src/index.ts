@@ -3,6 +3,7 @@ export {
   evaluate,
   evaluateExpression,
   collectReferences,
+  replaceName,
   ParseError,
 } from "./expr.js";
 export type { EvalContext, Expr, Reference, Site, BinaryOp } from "./expr.js";

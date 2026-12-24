@@ -19,7 +19,7 @@ import type {
   Stock,
 } from "@sourcesink/model";
 
-import { evaluate, parse, type EvalContext, type Expr } from "./expr.js";
+import { collectReferences, evaluate, parse, type EvalContext, type Expr } from "./expr.js";
 import { expandArrays, hasArrays } from "./arrays.js";
 import { canonicalName, conveyorFlowOwners, orderPhases, ovenFlowOwners, queueFlowOwners } from "./order.js";
 import {
@@ -44,6 +44,22 @@ export interface SimulateOptions {
 }
 
 const EPS = 1e-9;
+
+/** Stateless functions whose value still depends on the length of a step. */
+const PER_STEP_FUNCTIONS = new Set(["PULSE", "CGROWTH"]);
+
+/** Most sub-steps the adaptive integrator may try within one DT. */
+const MAX_SUBSTEPS = 20_000;
+
+/** Clock value `start + n * step` without accumulated rounding: a value that
+ * is a short decimal up to the last few bits (0.30000000000000004) becomes
+ * that decimal, so `TIME >= 0.3` and STEP switch in the step they name. */
+function gridTime(start: number, n: number, step: number): number {
+  const t = start + n * step;
+  const short = Number(t.toPrecision(12));
+  const ulp = Number.EPSILON * Math.max(Math.abs(t), Math.abs(start), Math.abs(step));
+  return Math.abs(short - t) <= 4 * ulp ? short : t;
+}
 
 /** Functions whose first argument names a stock or flow (not a value). */
 const STOCK_FUNCTIONS = new Set(["CYCLETIME", "TRANSTIME", "QLEN", "QELEM", "CAP", "COOKTIME", "OSTATE"]);
@@ -799,11 +815,24 @@ export function simulate(model: Model, opts: SimulateOptions = {}): SimulationRe
     let t = t0;
     let y = new Map(y0);
     let sub = h;
+    // Never step below this: smaller steps could stop the clock advancing.
+    const minSub = Math.max(h * 1e-6, 8 * Number.EPSILON * Math.max(Math.abs(t0), Math.abs(t0 + h)));
+    let tries = 0;
     const comb = (base: Map<string, number>, step: number, terms: Array<[number, Map<string, number>]>) =>
       new Map(continuous.map((id) => [id, base.get(id)! + step * terms.reduce((a, [c, k]) => a + c * k.get(id)!, 0)]));
     while (t < t0 + h - EPS * Math.max(1, Math.abs(t0 + h))) {
+      tries += 1;
+      if (tries > MAX_SUBSTEPS) {
+        throw new Error(
+          `the adaptive method (RK45) could not get past time ${Number(t.toPrecision(6))}: the model changes too abruptly. Use a smaller DT, or the RK4 or Euler method`,
+        );
+      }
       sub = Math.min(sub, t0 + h - t);
       const k1 = t === t0 ? k1Start : slopeAt(t, y);
+      // Once a value is invalid no smaller step can recover it: stop here and
+      // let the results show it, as the fixed-step methods do.
+      const broken = continuous.find((id) => !Number.isFinite(y.get(id)!) || !Number.isFinite(k1.get(id)!));
+      if (broken !== undefined) return comb(y, t0 + h - t, [[1, k1]]);
       const k2 = slopeAt(t + sub / 5, comb(y, sub, [[1 / 5, k1]]));
       const k3 = slopeAt(t + (3 * sub) / 10, comb(y, sub, [[3 / 40, k1], [9 / 40, k2]]));
       const k4 = slopeAt(t + (4 * sub) / 5, comb(y, sub, [[44 / 45, k1], [-56 / 15, k2], [32 / 9, k3]]));
@@ -831,11 +860,13 @@ export function simulate(model: Model, opts: SimulateOptions = {}): SimulationRe
         const scale = ATOL + RTOL * Math.max(Math.abs(y.get(id)!), Math.abs(y5.get(id)!));
         norm = Math.max(norm, Math.abs(e.get(id)!) / scale);
       }
-      if (norm <= 1 || sub <= h * 1e-6) {
+      if (norm <= 1 || sub <= minSub) {
         t += sub;
         y = y5;
       }
-      sub *= norm === 0 ? 5 : Math.min(5, Math.max(0.2, 0.9 * norm ** -0.2));
+      // An invalid error estimate means the step reached too far: shrink it.
+      const factor = norm === 0 ? 5 : Number.isFinite(norm) ? Math.min(5, Math.max(0.2, 0.9 * norm ** -0.2)) : 0.2;
+      sub = Math.max(minSub, sub * factor);
     }
     return y;
   };
@@ -876,19 +907,44 @@ export function simulate(model: Model, opts: SimulateOptions = {}): SimulationRe
   };
 
   // ----- record times --------------------------------------------------------
+  // The model always advances in whole DTs, because conveyors, delays, pulses
+  // and smooths are defined per DT. For a save time (or a stop time) between
+  // two steps, a model without any of those takes a side step to that exact
+  // time and then resumes from the grid; otherwise the value is read off the
+  // straight line between the two steps.
   const times: number[] = [];
-  for (let t = start; t < stop - EPS; t += saveEvery) times.push(t);
+  for (let i = 0; start + i * saveEvery < stop - EPS; i += 1) times.push(gridTime(start, i, saveEvery));
   times.push(stop);
+  /** Position of each save time on the DT grid; whole when it is a step. */
+  const gridPos = times.map((t) => {
+    const k = (t - start) / dt;
+    const whole = Math.round(k);
+    return Math.abs(k - whole) < 1e-6 ? whole : k;
+  });
+  const offGrid = gridPos.some((k) => !Number.isInteger(k));
+
+  const definedPerStep = (e: Expr): boolean =>
+    collectReferences(e).some((ref) => {
+      const name = ref.name.toUpperCase();
+      if (!ref.isFunction) return false;
+      return PER_STEP_FUNCTIONS.has(name) || STOCK_FUNCTIONS.has(name) || CYCLE_FUNCTIONS.has(name) || Boolean(lookupBuiltin(name)?.stateful);
+    });
+  const interpolates =
+    offGrid && (model.stocks.some((s) => s.conveyor || s.queue || s.oven) || [...astById.values()].some(definedPerStep));
 
   const tracked = [...model.stocks, ...model.flows, ...model.converters];
   const series: Record<string, number[]> = {};
   for (const e of tracked) series[e.name] = new Array(times.length).fill(Number.NaN);
 
-  const record = (row: number): void => {
-    times[row] = time;
-    for (const e of tracked) {
-      series[e.name][row] = valueById.get(e.id) ?? Number.NaN;
-    }
+  const current = (): number[] => tracked.map((e) => valueById.get(e.id) ?? Number.NaN);
+  /** Values one step ago; kept only when some save time needs them. */
+  let previous: number[] = [];
+  const record = (row: number, fraction = 1): void => {
+    const now = current();
+    tracked.forEach((e, i) => {
+      const a = previous[i];
+      series[e.name][row] = fraction === 1 || a === now[i] ? now[i] : a + (now[i] - a) * fraction;
+    });
   };
 
   // ----- run ----------------------------------------------------------------
@@ -912,18 +968,37 @@ export function simulate(model: Model, opts: SimulateOptions = {}): SimulationRe
   limitOvenInflows(dt);
   record(0);
 
+  /** Move everything on by `h` (one DT, or less for a side step) to `t`. */
+  const advance = (h: number, t: number): void => {
+    integrate(h);
+    time = t;
+    evalAux();
+    limitOutflows(dt); // so recorded flows show what actually moved
+    limitOvenInflows(dt);
+  };
+
+  let step = 0;
   for (let ri = 1; ri < times.length; ri += 1) {
-    const target = times[ri];
-    while (time < target - EPS) {
-      const stepDt = Math.min(dt, target - time);
-      integrate(stepDt);
-      time += stepDt;
-      evalAux();
-      limitOutflows(dt); // so recorded flows show what actually moved
-      limitOvenInflows(dt);
+    const position = gridPos[ri];
+    const onGrid = Number.isInteger(position);
+    const target = onGrid || !interpolates ? Math.floor(position) : Math.ceil(position);
+    while (step < target) {
+      if (interpolates) previous = current();
+      step += 1;
+      advance(dt, gridTime(start, step, dt));
     }
-    time = target;
-    record(ri);
+    if (onGrid) {
+      record(ri);
+    } else if (interpolates) {
+      record(ri, position - (target - 1));
+    } else {
+      const grid = new Map(valueById);
+      const gridClock = time;
+      advance(times[ri] - time, times[ri]);
+      record(ri);
+      for (const [id, v] of grid) valueById.set(id, v);
+      time = gridClock;
+    }
   }
 
   return { time: times, series };

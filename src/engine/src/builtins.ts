@@ -269,7 +269,8 @@ export function evaluateBuiltin(
     case "NOT":
       return a0 ? 0 : 1;
     case "STEP":
-      return t < args[1] ? 0 : args[0];
+      // Same tolerance as PULSE, so rounding in the clock cannot delay it a DT.
+      return t < args[1] - 1e-9 * Math.max(1, Math.abs(t), Math.abs(args[1])) ? 0 : args[0];
     case "PULSE": {
       const amount = args[0];
       const first = args.length >= 2 ? args[1] : (env.start ?? t);
