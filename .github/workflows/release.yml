@@ -1,7 +1,7 @@
 # Build installers for Linux, Windows and macOS when a version tag is pushed
 # (e.g. `git tag v0.2.0 && git push origin v0.2.0`), and attach them to a
-# GitHub Release. The macOS build is unsigned: first launch needs
-# right-click → Open (see README).
+# GitHub Release. The macOS build is signed ad hoc, not by Apple: first launch
+# needs Privacy & Security → Open Anyway (see README).
 name: Release
 
 on:
@@ -25,6 +25,10 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Tag matches the package version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
       - run: npm ci
       - name: Linux packaging tools
         if: runner.os == 'Linux'
@@ -33,6 +37,27 @@ jobs:
         run: npm run dist -w @sourcesink/desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      # Start the packaged app and wait for the editor to draw a model.
+      - name: Smoke test (Linux)
+        if: runner.os == 'Linux'
+        run: SOURCESINK_SMOKE_TEST=1 timeout 120 xvfb-run -a src/desktop/release/linux-unpacked/sourcesink --no-sandbox
+      - name: Smoke test (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          for dmg in src/desktop/release/*.dmg; do hdiutil verify "$dmg"; done
+          for app in src/desktop/release/mac*/SourceSink.app; do codesign --verify --deep --strict --verbose=2 "$app"; done
+          SOURCESINK_SMOKE_TEST=1 src/desktop/release/mac-arm64/SourceSink.app/Contents/MacOS/SourceSink
+      - name: Smoke test (Windows, installed)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem src/desktop/release/*.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA/Programs" -Recurse -Filter sourcesink.exe | Select-Object -First 1
+          if (-not $exe) { throw 'the installer did not install SourceSink' }
+          $env:SOURCESINK_SMOKE_TEST = '1'
+          $p = Start-Process $exe.FullName -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "smoke test failed ($($p.ExitCode))" }
       - uses: actions/upload-artifact@v7
         with:
           name: installers-${{ matrix.os }}
