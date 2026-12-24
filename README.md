@@ -45,7 +45,7 @@ You do not need to build anything. Each release on the [Releases page](https://g
 | Arch, Omarchy | `SourceSink-…-x64.pacman` | `sudo pacman -U SourceSink-…-x64.pacman` |
 | Other Linux | `SourceSink-…-x86_64.AppImage` | Make it executable and run it (needs FUSE 2) |
 | Windows | `SourceSink-…-x64.exe` | Windows may warn that the installer is unsigned; choose "Run anyway" |
-| macOS | `SourceSink-…-arm64.dmg` or `-x64.dmg` | The app is not yet signed: the first time, right-click it and choose Open |
+| macOS | `SourceSink-…-arm64.dmg` or `-x64.dmg` | The app is not yet signed by Apple. The first time, open it, dismiss the warning, then go to **System Settings → Privacy & Security** and choose **Open Anyway** |
 
 On Linux, this one command downloads the latest release and adds SourceSink to your app launcher:
 
@@ -70,7 +70,7 @@ npm run desktop            # or run the desktop app from source
 npm run install:desktop    # build it and add SourceSink to your Linux app launcher
 ```
 
-To publish a release, push a version tag (for example `git tag v0.2.0 && git push origin v0.2.0`). GitHub Actions then builds the Linux, Windows and macOS installers and attaches them to the release.
+To publish a release, push a version tag that matches the version in `package.json` (for example `git tag v0.2.1 && git push origin v0.2.1`). GitHub Actions then builds the Linux, Windows and macOS installers and attaches them to the release.
 
 The example library is a good first stop. It holds 33 models in six groups: environmental engineering, business and management (e.g., Bass technology adoption, the rework cycle), natural resources and economics (e.g., an open-access fishery, Easter Island), climate and the Earth system (e.g., energy balance, Daisyworld, the Bern carbon pulse), populations and ecology, and short environmental problem-solving models in the spirit of Harte's *Consider a Spherical Cow*. Every model cites its source, and each is tested against the published or analytic result. Browse them under **Examples** in the app or in [`examples/README.md`](examples/README.md).
 

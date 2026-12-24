@@ -1,14 +1,14 @@
 {
   "name": "@sourcesink/desktop",
-  "version": "0.1.1",
+  "version": "0.2.1",
   "private": true,
   "description": "SourceSink \u2014 desktop application shell (Electron).",
   "author": "SourceSink contributors",
   "license": "MIT",
   "main": "dist/main.cjs",
   "devDependencies": {
-    "electron": "^44.9.0",
-    "electron-builder": "^26.15.3",
+    "electron": "^44.13.3",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.25.12"
   },
   "exports": {
@@ -17,7 +17,7 @@
     }
   },
   "dependencies": {
-    "@sourcesink/assistant": "0.1.1"
+    "@sourcesink/assistant": "0.2.1"
   },
   "scripts": {
     "build": "node build.mjs",
@@ -76,7 +76,7 @@
       },
       "syncDesktopName": true
     },
-    "electronVersion": "44.9.0",
+    "electronVersion": "44.13.3",
     "artifactName": "SourceSink-${version}-${arch}.${ext}",
     "deb": {
       "depends": [
@@ -120,7 +120,8 @@
       ],
       "category": "public.app-category.education",
       "icon": "build/icon.png",
-      "identity": null
+      "identity": "-",
+      "hardenedRuntime": false
     },
     "publish": [
       {
