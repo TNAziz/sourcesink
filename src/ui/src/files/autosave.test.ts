@@ -9,6 +9,13 @@ import {
 } from "./autosave";
 
 describe("autosave serialization", () => {
+  it("remembers whether the work was saved, assuming not when unknown", () => {
+    const m = emptyModel();
+    expect(deserializeAutosave(serializeAutosave(m, null, 1, false))!.dirty).toBe(false);
+    expect(deserializeAutosave(serializeAutosave(m, null, 1, true))!.dirty).toBe(true);
+    expect(deserializeAutosave(JSON.stringify({ model: m, fileName: null, savedAt: 1 }))!.dirty).toBe(true);
+  });
+
   it("round-trips a model, file name and timestamp", () => {
     const model = emptyModel("Round Trip");
     model.converters.push({ kind: "converter", id: "k", name: "k", equation: "1" });

@@ -10,7 +10,7 @@ export { applyPatch } from "./apply.js";
 export { diffModels, renderDiff } from "./diff.js";
 export type { ConnectorDiff, ElementDiff, FieldDiff, ModelDiff, RunDiff } from "./diff.js";
 export { runGauntlet } from "./gauntlet.js";
-export { canonicalName } from "./elements.js";
+export { canonicalName, forgetElements, renameElementIn } from "./elements.js";
 export { checkPatchSchema } from "./schema.js";
 export { structuralFindings } from "./structure.js";
 export {

@@ -166,12 +166,13 @@ export function useShortcuts(): void {
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const unsubscribe = useEditor.subscribe((state, prev) => {
-      if (state.model === prev.model) return;
+      // A save changes only `dirty`, and the copy must remember that too.
+      if (state.model === prev.model && state.dirty === prev.dirty) return;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         timer = null;
         const current = useEditor.getState();
-        writeAutosave(current.model, current.fileName);
+        writeAutosave(current.model, current.fileName, current.dirty);
       }, AUTOSAVE_DELAY_MS);
     });
     return () => {

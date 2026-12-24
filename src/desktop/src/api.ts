@@ -13,6 +13,7 @@ export type MenuAction =
   | "save"
   | "saveAs"
   | "saveAndClose"
+  | "discardAndClose"
   | "undo"
   | "redo"
   | "run"

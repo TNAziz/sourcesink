@@ -20,11 +20,12 @@ import type {
 import {
   canonicalName,
   elementByName,
+  forgetElements,
   nextConnectorId,
   nextElementId,
   normalizeNewName,
   patchableElements,
-  replaceReference,
+  renameElementIn,
   resolveFlowRef,
   stockByName,
   type Patchable,
@@ -127,28 +128,6 @@ function dropWiring(stock: Stock, flow: Flow): void {
   }
 }
 
-function rewriteWiring(
-  m: Model,
-  oldName: string,
-  newName: string,
-  provenance: Provenance | undefined,
-): void {
-  const key = canonicalName(oldName);
-  for (const stock of m.stocks) {
-    for (const side of ["inflows", "outflows"] as const) {
-      const before = stock[side] ?? [];
-      const after = before.map((ref) => {
-        if (ref === oldName) return newName;
-        return canonicalName(ref) === key ? newName : ref;
-      });
-      if (after.some((ref, i) => ref !== before[i])) {
-        stock[side] = after;
-        stamp(stock, provenance);
-      }
-    }
-  }
-}
-
 function applyOne(m: Model, op: PatchOp, index: number, provenance: Provenance | undefined): void {
   if (!isRecord(op)) throw new PatchError(index, "operation must be an object");
 
@@ -197,97 +176,19 @@ function applyOne(m: Model, op: PatchOp, index: number, provenance: Provenance |
         throw new PatchError(index, (err as Error).message, op);
       }
       if (hasName(m, to, element)) throw new PatchError(index, `duplicate element name '${to}'`, op);
-      const old = element.name;
-      if (old === to) return;
-
-      element.name = to;
-      const equationHolders: (Stock | Flow | Converter)[] = [...m.stocks, ...m.flows, ...m.converters];
-      for (const holder of equationHolders) {
-        const next = replaceReference(holder.equation, old, to);
-        if (next !== holder.equation) {
-          holder.equation = next;
-          stamp(holder, provenance);
-        }
-      }
-      for (const stock of m.stocks) {
-        if (stock.conveyor) {
-          const next = replaceReference(stock.conveyor.transitTime, old, to);
-          if (next !== stock.conveyor.transitTime) {
-            stock.conveyor.transitTime = next;
-            stamp(stock, provenance);
-          }
-        }
-        if (stock.oven) {
-          const capacity = replaceReference(stock.oven.capacity, old, to);
-          const fillTime = replaceReference(stock.oven.fillTime, old, to);
-          if (capacity !== stock.oven.capacity || fillTime !== stock.oven.fillTime) {
-            stock.oven.capacity = capacity;
-            stock.oven.fillTime = fillTime;
-            stamp(stock, provenance);
-          }
-        }
-      }
-
-      // Connectors refer by name; their display name follows.
-      for (const c of m.connectors) {
-        let changed = false;
-        if (canonicalName(c.from) === canonicalName(old)) {
-          c.from = to;
-          changed = true;
-        }
-        if (canonicalName(c.to) === canonicalName(old)) {
-          c.to = to;
-          changed = true;
-        }
-        const display = `${c.from} -> ${c.to}`;
-        if (c.name !== display) {
-          c.name = display;
-          changed = true;
-        }
-        if (changed) stamp(c, provenance);
-      }
-
-      // Stock wiring entries are normally ids, but names are accepted.
-      rewriteWiring(m, old, to, provenance);
-
-      if (m.layout?.[old]) {
-        m.layout[to] = m.layout[old];
-        delete m.layout[old];
-      }
-      if (old in m.arrayed) {
-        m.arrayed[to] = m.arrayed[old];
-        delete m.arrayed[old];
-      }
-      for (const scenario of m.scenarios ?? []) {
-        const overrides: Record<string, string | number> = {};
-        for (const [key, value] of Object.entries(scenario.overrides)) {
-          const nextKey = canonicalName(key) === canonicalName(old) ? to : key;
-          overrides[nextKey] = typeof value === "string" ? replaceReference(value, old, to) : value;
-        }
-        scenario.overrides = overrides;
-      }
+      if (element.name === to) return;
+      renameElementIn(m, element, to, (e) => stamp(e, provenance));
       stamp(element, provenance);
       return;
     }
 
     case "remove": {
       const element = requireElement(m, op.name, index, op);
-      const name = element.name;
-      const key = canonicalName(name);
       removeFromList(m, element);
-      m.connectors = m.connectors.filter(
-        (c) => canonicalName(c.from) !== key && canonicalName(c.to) !== key,
-      );
       if (element.kind === "flow") {
         for (const stock of m.stocks) dropWiring(stock, element);
       }
-      if (m.layout) delete m.layout[name];
-      delete m.arrayed[name];
-      for (const scenario of m.scenarios ?? []) {
-        for (const override of Object.keys(scenario.overrides)) {
-          if (canonicalName(override) === key) delete scenario.overrides[override];
-        }
-      }
+      forgetElements(m, [element.name]);
       return;
     }
 

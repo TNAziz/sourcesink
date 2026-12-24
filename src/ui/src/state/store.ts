@@ -15,7 +15,8 @@
 import { create } from "zustand";
 import type { Converter, Flow, Model, Point, Scenario, Sector, Stock } from "@sourcesink/model";
 import { emptyModel } from "@sourcesink/model";
-import { simulate, type SimulationResult } from "@sourcesink/engine";
+import { canonicalName, simulate, type SimulationResult } from "@sourcesink/engine";
+import { forgetElements, renameElementIn } from "@sourcesink/patch";
 import { applyScenario, convertToArrays, type ArrayDimensionPlan } from "@sourcesink/analysis";
 import { suggestSectors, withInferredConnectors } from "@sourcesink/explain";
 
@@ -68,7 +69,8 @@ export interface EditorState {
   showConstants: boolean;
 
   // --- document ---
-  loadModel(model: Model, fileName?: string | null): void;
+  /** `dirty`: the model holds changes not yet in a file (recovered work). */
+  loadModel(model: Model, fileName?: string | null, dirty?: boolean): void;
   /** Replace the whole model as one undoable step (e.g. an accepted assistant
    * proposal). Clears the last run because it no longer describes the model. */
   applyModel(model: Model): void;
@@ -164,7 +166,7 @@ function findEl(m: Model, id: string): AnyEl | undefined {
 function allNames(m: Model): Set<string> {
   const s = new Set<string>();
   for (const e of [...m.stocks, ...m.flows, ...m.converters, ...m.graphFunctions]) {
-    s.add(e.name.toLowerCase());
+    s.add(canonicalName(e.name));
   }
   return s;
 }
@@ -173,18 +175,12 @@ function uniqueName(m: Model, base: string): string {
   const taken = allNames(m);
   for (let i = 1; ; i += 1) {
     const n = `${base}_${i}`;
-    if (!taken.has(n.toLowerCase())) return n;
+    if (!taken.has(canonicalName(n))) return n;
   }
 }
 
 function newId(kind: string): string {
   return `${kind}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-/** Replace whole-word, case-insensitive references to `from` with `to`. */
-function replaceRef(eq: string, from: string, to: string): string {
-  const esc = from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return eq.replace(new RegExp(`(?<![A-Za-z0-9_])${esc}(?![A-Za-z0-9_])`, "gi"), to);
 }
 
 const clone = (m: Model): Model => structuredClone(m);
@@ -233,7 +229,7 @@ export const useEditor = create<EditorState>()((set, get) => {
     layoutVersion: 0,
     showConstants: true,
 
-    loadModel(model, fileName = null) {
+    loadModel(model, fileName = null, dirty = false) {
       lastCoalesceKey = null;
       // A model saved without any connectors (hand-written or generated) is
       // drawn with the links its equations imply, so converters have
@@ -242,7 +238,7 @@ export const useEditor = create<EditorState>()((set, get) => {
       set({
         model: clone(wired),
         fileName,
-        dirty: false,
+        dirty,
         selection: [],
         result: null,
         runError: null,
@@ -462,36 +458,13 @@ export const useEditor = create<EditorState>()((set, get) => {
       if (!/^[A-Za-z_][A-Za-z0-9_ ]*$/.test(name)) {
         return "Names start with a letter or _ and use letters, digits, _ or spaces";
       }
-      if (name.toLowerCase() !== el.name.toLowerCase() && allNames(m).has(name.toLowerCase())) {
+      if (canonicalName(name) !== canonicalName(el.name) && allNames(m).has(canonicalName(name))) {
         return `'${name}' is already used`;
       }
       const old = el.name;
       if (old === name) return null;
       commit((d) => {
-        const e = findEl(d, id)!;
-        e.name = name;
-        // Equations may use spaces or underscores interchangeably for a name.
-        const oldForms = [old, old.replace(/ /g, "_")];
-        const newRef = name.replace(/ /g, "_");
-        for (const x of [...d.stocks, ...d.flows, ...d.converters]) {
-          for (const f of oldForms) x.equation = replaceRef(x.equation, f, newRef);
-        }
-        for (const c of d.connectors) {
-          if (c.from === old) c.from = name;
-          if (c.to === old) c.to = name;
-          c.name = `${c.from} -> ${c.to}`;
-        }
-        if (d.layout && old in d.layout) {
-          d.layout[name] = d.layout[old];
-          delete d.layout[old];
-        }
-        for (const sector of d.sectors ?? []) {
-          sector.members = sector.members.map((n) => (n === old ? name : n));
-        }
-        if (old in d.arrayed) {
-          d.arrayed[name] = d.arrayed[old];
-          delete d.arrayed[old];
-        }
+        renameElementIn(d, findEl(d, id)!, name);
       });
       set({ plotted: get().plotted.map((p) => (p === old ? name : p)) });
       return null;
@@ -509,17 +482,11 @@ export const useEditor = create<EditorState>()((set, get) => {
         d.stocks = d.stocks.filter((e) => !drop.has(e.id));
         d.flows = d.flows.filter((e) => !drop.has(e.id));
         d.converters = d.converters.filter((e) => !drop.has(e.id));
-        d.connectors = d.connectors.filter(
-          (c) => !drop.has(c.id) && !names.has(c.from) && !names.has(c.to),
-        );
+        d.connectors = d.connectors.filter((c) => !drop.has(c.id));
+        forgetElements(d, names);
         for (const s of d.stocks) {
           s.inflows = (s.inflows ?? []).filter((f) => !drop.has(f));
           s.outflows = (s.outflows ?? []).filter((f) => !drop.has(f));
-        }
-        if (d.layout) for (const n of names) delete d.layout[n];
-        if (d.sectors) {
-          for (const sector of d.sectors) sector.members = sector.members.filter((n) => !names.has(n));
-          d.sectors = d.sectors.filter((sector) => sector.members.length > 0);
         }
       });
       set({ selection: get().selection.filter((s) => !drop.has(s)) });

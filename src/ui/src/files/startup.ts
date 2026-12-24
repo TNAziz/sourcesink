@@ -9,12 +9,12 @@ import { readAutosave } from "./autosave";
 import { getExample, listExamples } from "./examples";
 
 /** The model to show on launch (autosave, else the logistic-harvest example). */
-export function loadInitialModel(): { model: Model; fileName: string | null } {
+export function loadInitialModel(): { model: Model; fileName: string | null; dirty: boolean } {
   const saved = readAutosave();
-  if (saved) return { model: saved.model, fileName: saved.fileName };
+  if (saved) return { model: saved.model, fileName: saved.fileName, dirty: saved.dirty };
 
   const example = getExample("logistic-harvest") ?? listExamples()[0];
-  if (example) return { model: example.model, fileName: null };
+  if (example) return { model: example.model, fileName: null, dirty: false };
 
-  return { model: emptyModel(), fileName: null };
+  return { model: emptyModel(), fileName: null, dirty: false };
 }

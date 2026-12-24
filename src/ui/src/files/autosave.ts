@@ -17,6 +17,8 @@ export interface AutosaveRecord {
   model: Model;
   fileName: string | null;
   savedAt: number;
+  /** Holds changes never written to a file; assumed when unknown. */
+  dirty: boolean;
 }
 
 /** Minimal structural check so a corrupt/hostile payload cannot crash the app. */
@@ -37,8 +39,9 @@ export function serializeAutosave(
   model: Model,
   fileName: string | null,
   savedAt: number = Date.now(),
+  dirty = true,
 ): string {
-  const record: AutosaveRecord = { model, fileName, savedAt };
+  const record: AutosaveRecord = { model, fileName, savedAt, dirty };
   return JSON.stringify(record);
 }
 
@@ -57,6 +60,7 @@ export function deserializeAutosave(raw: string | null | undefined): AutosaveRec
     model: record.model,
     fileName: typeof record.fileName === "string" ? record.fileName : null,
     savedAt: typeof record.savedAt === "number" ? record.savedAt : 0,
+    dirty: record.dirty !== false,
   };
 }
 
@@ -72,9 +76,9 @@ export function readAutosave(): AutosaveRecord | null {
 }
 
 /** Persist the working model; silently no-ops when storage is unavailable. */
-export function writeAutosave(model: Model, fileName: string | null): void {
+export function writeAutosave(model: Model, fileName: string | null, dirty = true): void {
   try {
-    localStorage.setItem(AUTOSAVE_KEY, serializeAutosave(model, fileName));
+    localStorage.setItem(AUTOSAVE_KEY, serializeAutosave(model, fileName, Date.now(), dirty));
   } catch {
     /* storage disabled or over quota — autosave is best-effort */
   }

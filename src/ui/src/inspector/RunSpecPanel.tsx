@@ -12,6 +12,7 @@ import type { RunSpec } from "@sourcesink/model";
 
 import { useEditor } from "../state/store";
 import {
+  betweenStepsNote,
   runToDraft,
   validateRunDraft,
   type RunDraft,
@@ -77,6 +78,7 @@ export function RunSpecPanel() {
           onCommit={commitNumbers}
         />
       </div>
+      {betweenStepsNote(run) && <p className="insp-msg">{betweenStepsNote(run)}</p>}
 
       <label className="insp-field">
         <span className="insp-label">Time units</span>

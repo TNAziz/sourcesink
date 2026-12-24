@@ -8,6 +8,7 @@
 
 import { useEffect } from "react";
 import type { DesktopApi, MenuAction } from "@sourcesink/desktop/api";
+import { clearAutosave } from "../files/autosave";
 import { useEditor } from "../state/store";
 
 declare global {
@@ -82,6 +83,10 @@ export function useDesktopIntegration(h: DesktopHandlers): void {
           return void h.save(true);
         case "saveAndClose":
           return void h.save(false).then((saved) => saved && api.closeWindow());
+        case "discardAndClose":
+          // Chosen in the unsaved-changes prompt: do not bring it back.
+          clearAutosave();
+          return api.closeWindow();
         case "undo":
           return editingText() ? void document.execCommand("undo") : s.undo();
         case "redo":

@@ -9,7 +9,7 @@ import type {
   Model,
   Stock,
 } from "@sourcesink/model";
-import { canonicalName } from "@sourcesink/engine";
+import { canonicalName, lookupBuiltin, replaceName } from "@sourcesink/engine";
 
 /** The four element kinds a patch may address by name. */
 export type Patchable = Stock | Flow | Converter | GraphFunction;
@@ -52,7 +52,8 @@ export function normalizeNewName(name: unknown, what = "name"): string {
 /** How a name is written into an equation: bare when it fits the identifier
  * grammar, double-quoted otherwise. */
 export function referenceToken(name: string): string {
-  return NAME_RE.test(name) ? name.replace(/ /g, "_") : `"${name}"`;
+  const keyword = /^(if|then|else|and|or|not)$/i.test(name);
+  return NAME_RE.test(name) && !keyword ? name.replace(/ /g, "_") : `"${name}"`;
 }
 
 /** Pick a document-unique element id, deterministic for a given model. */
@@ -164,10 +165,18 @@ export function equationUnits(m: Model): EquationUnit[] {
   return units;
 }
 
-/** Rewrite whole-word, case-insensitive references to `from` with `to`.
- * Handles both bare and double-quoted occurrences and the spaces ↔
- * underscores spelling variants the engine treats as the same name. */
+/** Rewrite references to the element `from` with `to`, by whole names as the
+ * equation parser reads them. An equation too broken to split into names
+ * (still being typed) falls back to a text match. */
 export function replaceReference(equation: string, from: string, to: string): string {
+  try {
+    return replaceName(equation, from, referenceToken(to), (n) => lookupBuiltin(n) !== undefined);
+  } catch {
+    return replaceText(equation, from, to);
+  }
+}
+
+function replaceText(equation: string, from: string, to: string): string {
   const replacement = referenceToken(to);
   const forms = [from, from.replace(/ /g, "_"), from.replace(/_/g, " ")].filter(
     (form, i, all) => form && all.indexOf(form) === i,
@@ -184,4 +193,91 @@ export function replaceReference(equation: string, from: string, to: string): st
     out = out.replace(re, () => replacement);
   }
   return out;
+}
+
+/** `name` after renaming `old` to `next`; also covers one element of an array
+ * (`old[North]`). Unrelated names come back unchanged. */
+function renamed(name: string, old: string, next: string): string {
+  const at = name.indexOf("[");
+  const base = at < 0 ? name : name.slice(0, at);
+  return canonicalName(base) === canonicalName(old) ? next + (at < 0 ? "" : name.slice(at)) : name;
+}
+
+function renameKeys<T>(record: Record<string, T>, old: string, next: string): Record<string, T> {
+  return Object.fromEntries(Object.entries(record).map(([k, v]) => [renamed(k, old, next), v]));
+}
+
+/** Rename an element (in place) and everything in the model that refers to it:
+ * equations, per-element array equations, conveyor and oven settings, wiring,
+ * connectors, layout, sectors and scenarios. `touched` is told about each
+ * other element or connector that changed. */
+export function renameElementIn(m: Model, element: Patchable, to: string, touched: (e: object) => void = () => {}): void {
+  const old = element.name;
+  element.name = to;
+  const fix = (text: string) => replaceReference(text, old, to);
+
+  m.arrayed = renameKeys(m.arrayed, old, to);
+  for (const holder of [...m.stocks, ...m.flows, ...m.converters]) {
+    let changed = false;
+    const set = (before: string, write: (after: string) => void) => {
+      const after = fix(before);
+      if (after === before) return;
+      write(after);
+      changed = true;
+    };
+    set(holder.equation, (v) => (holder.equation = v));
+    const elements = m.arrayed[holder.name]?.elements ?? {};
+    for (const key of Object.keys(elements)) set(elements[key], (v) => (elements[key] = v));
+    if (holder.kind === "stock") {
+      const { conveyor, oven } = holder;
+      if (conveyor) set(conveyor.transitTime, (v) => (conveyor.transitTime = v));
+      if (oven) {
+        set(oven.capacity, (v) => (oven.capacity = v));
+        set(oven.fillTime, (v) => (oven.fillTime = v));
+      }
+      if (element.kind === "flow") {
+        // Entries are normally ids, which a rename leaves alone.
+        for (const side of ["inflows", "outflows"] as const) {
+          const before = holder[side];
+          const after = before?.map((ref) => (ref === element.id ? ref : renamed(ref, old, to)));
+          if (after?.some((ref, i) => ref !== before![i])) {
+            holder[side] = after;
+            changed = true;
+          }
+        }
+      }
+    }
+    if (changed) touched(holder);
+  }
+
+  for (const c of m.connectors) {
+    const from = renamed(c.from, old, to);
+    const target = renamed(c.to, old, to);
+    if (from === c.from && target === c.to) continue;
+    Object.assign(c, { from, to: target, name: `${from} -> ${target}` });
+    touched(c);
+  }
+  if (m.layout) m.layout = renameKeys(m.layout, old, to);
+  for (const sector of m.sectors ?? []) sector.members = sector.members.map((n) => renamed(n, old, to));
+  for (const scenario of m.scenarios ?? []) {
+    scenario.overrides = Object.fromEntries(
+      Object.entries(renameKeys(scenario.overrides, old, to)).map(([k, v]) => [k, typeof v === "string" ? fix(v) : v]),
+    );
+  }
+}
+
+/** Drop what the model remembers about removed elements by name: connectors,
+ * layout, array settings, sector membership and scenario overrides. */
+export function forgetElements(m: Model, names: Iterable<string>): void {
+  const keys = new Set([...names].map(canonicalName));
+  const gone = (name: string) => keys.has(canonicalName(name.replace(/\[.*$/, "")));
+  const keep = <T>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([k]) => !gone(k)));
+  m.connectors = m.connectors.filter((c) => !gone(c.from) && !gone(c.to));
+  m.arrayed = keep(m.arrayed);
+  if (m.layout) m.layout = keep(m.layout);
+  if (m.sectors) {
+    for (const sector of m.sectors) sector.members = sector.members.filter((n) => !gone(n));
+    m.sectors = m.sectors.filter((sector) => sector.members.length > 0);
+  }
+  for (const scenario of m.scenarios ?? []) scenario.overrides = keep(scenario.overrides);
 }

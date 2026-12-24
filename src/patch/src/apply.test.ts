@@ -88,7 +88,8 @@ describe("applyPatch: element operations", () => {
     expect(next.converters.find((c) => c.name === "uses")!.equation).toBe("births_per_year * 2");
     expect(next.connectors[0]).toMatchObject({ from: "Population", to: "births per year" });
     expect(next.connectors[0].name).toBe("Population -> births per year");
-    expect(next.stocks[0].outflows).toEqual(["births per year"]);
+    // Wiring holds the flow's id, which a rename keeps.
+    expect(next.stocks[0].outflows).toEqual([next.flows.find((f) => f.name === "births per year")!.id]);
     expect(next.layout).toHaveProperty("births per year", { x: 100, y: 0 });
     expect(next.layout).not.toHaveProperty("births");
   });

@@ -36,6 +36,14 @@ export function runToDraft(run: RunSpec): RunDraft {
   };
 }
 
+/** A note when some results are saved between steps (null when none are). */
+export function betweenStepsNote(run: Pick<RunSpec, "start" | "stop" | "dt" | "saveEvery">): string | null {
+  const whole = (x: number) => Math.abs(x / run.dt - Math.round(x / run.dt)) < 1e-6;
+  if (!whole(run.saveEvery)) return "Save every is not a multiple of DT, so some results fall between steps.";
+  if (!whole(run.stop - run.start)) return "The run length is not a multiple of DT, so the last result falls between steps.";
+  return null;
+}
+
 function toNumber(raw: string): number | null {
   const trimmed = raw.trim();
   if (trimmed === "") return null;

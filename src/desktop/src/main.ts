@@ -32,6 +32,8 @@ const XMILE_FILTERS = [
 let win: BrowserWindow | null = null;
 let dirty = false;
 let forceClose = false;
+/** Quit was asked for (not just closing the window, which macOS keeps apart). */
+let quitting = false;
 /** The assistant bridge: one long-lived server, stopped when the app quits. */
 const assistantComplete = createServerComplete();
 /** At most one in-flight completion per window (webContents id). */
@@ -124,6 +126,9 @@ function buildMenu(): Menu {
 }
 
 function createWindow(): void {
+  // A new window starts clean, whatever the last one was allowed to do.
+  dirty = false;
+  forceClose = false;
   win = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -167,16 +172,49 @@ function createWindow(): void {
     });
     if (choice === 0) send("saveAndClose");
     if (choice === 1) {
-      forceClose = true;
-      win?.close();
+      // Let the page drop its autosaved copy, but close even if it is stuck.
+      send("discardAndClose");
+      const closing = win;
+      setTimeout(() => {
+        if (!closing || closing.isDestroyed()) return;
+        forceClose = true;
+        closing.close();
+      }, 1000);
     }
+    if (choice === 2) quitting = false;
   });
   win.on("closed", () => {
     win = null;
+    if (quitting) app.quit();
   });
 
   if (DEV_URL) void win.loadURL(DEV_URL);
   else void win.loadFile(path.join(__dirname, "../ui/index.html"));
+
+  if (process.env.SOURCESINK_SMOKE_TEST) smokeTest(win);
+}
+
+/** Release check: exit 0 once the editor has drawn a model and the native
+ * bridge is there, 1 if that does not happen within a minute. */
+function smokeTest(w: BrowserWindow): void {
+  const started = Date.now();
+  const ready = `Boolean(window.sourcesink?.isDesktop && document.querySelector(".react-flow__node"))`;
+  const poll = setInterval(() => {
+    void w.webContents.executeJavaScript(ready).then(
+      (ok: boolean) => {
+        if (ok) {
+          clearInterval(poll);
+          console.log(`smoke test passed: SourceSink ${app.getVersion()} on ${process.platform}-${process.arch}`);
+          app.exit(0);
+        }
+      },
+      () => {},
+    );
+    if (Date.now() - started > 60_000) {
+      console.error("smoke test failed: the editor did not load");
+      app.exit(1);
+    }
+  }, 500);
 }
 
 // ----- IPC: the only operations the page can ask for -----------------------
@@ -330,7 +368,10 @@ if (!app.requestSingleInstanceLock()) {
     // macOS: double-clicked a model file.
     event.preventDefault();
     if (win) void readModel(p).then((f) => win?.webContents.send("sourcesink:open-path", f));
-    else pendingFile = p;
+    else {
+      pendingFile = p;
+      if (app.isReady()) createWindow();
+    }
   });
 
   void app.whenReady().then(() => {
@@ -342,6 +383,10 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on("before-quit", () => {
+    quitting = true;
+  });
+
+  app.on("will-quit", () => {
     void assistantComplete.dispose();
   });
 

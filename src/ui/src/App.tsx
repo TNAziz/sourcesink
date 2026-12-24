@@ -328,8 +328,8 @@ export default function App() {
   useEffect(() => applyTheme(themeMode), [themeMode]);
 
   useEffect(() => {
-    const { model, fileName: name } = loadInitialModel();
-    useEditor.getState().loadModel(model, name);
+    const { model, fileName: name, dirty } = loadInitialModel();
+    useEditor.getState().loadModel(model, name, dirty);
   }, []);
 
   useShortcuts();
